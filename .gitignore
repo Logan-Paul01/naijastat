@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+data/*.db
+tmp_nbs/
+.pytest_cache/
