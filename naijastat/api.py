@@ -4,8 +4,8 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "naijastat.db"
-app = FastAPI(title="NaijaStat API", version="0.1.0",
-              description="Nigerian official statistics as JSON. First source: NBS Selected Food Price Watch.")
+app = FastAPI(title="NaijaStat API", version="0.2.0",
+              description="Nigerian official statistics as JSON. Sources: NBS Selected Food Price Watch, NBS Premium Motor Spirit (Petrol) Price Watch.")
 
 
 def _con():
@@ -27,30 +27,42 @@ def items():
     return {"items": rows}
 
 
+@app.get("/sources")
+def sources():
+    con = _con()
+    rows = [dict(r) for r in con.execute(
+        """SELECT source, level, COUNT(*) AS rows, COUNT(DISTINCT period) AS periods,
+                  MIN(period) AS first_period, MAX(period) AS last_period
+           FROM observations GROUP BY source, level
+           ORDER BY source, level"""
+    )]
+    con.close()
+    return {"sources": rows}
+
+
 @app.get("/prices")
 def prices(
     item: str | None = Query(None, description="Exact item label, e.g. 'Tomatoes, fresh'"),
     geography: str | None = Query(None, description="NIGERIA, a zone, or a state name"),
-    level: str | None = Query(None, description="national | zone | state_extreme"),
+    level: str | None = Query(None, description="national | zone | state_extreme | national_petrol | state_petrol | zone_petrol"),
     measure: str | None = Query(None, description="avg | max | min"),
+    source: str | None = Query(None, description="Source name, e.g. 'NBS Selected Food Price Watch'"),
     since: str | None = Query(None, description="Start period YYYY-MM"),
     until: str | None = Query(None, description="End period YYYY-MM"),
     limit: int = Query(500, le=5000),
 ):
     q = "SELECT period, level, geography, item, measure, price FROM observations WHERE 1=1"
     args = []
-    for col, val in (("item", item), ("geography", geography), ("level", level), ("measure", measure)):
+    for col, val in (("item", item), ("geography", geography), ("level", level),
+                     ("measure", measure), ("source", source)):
         if val:
             q += f" AND UPPER({col}) = UPPER(?)"
             args.append(val)
     if since:
-        q += " AND period >= ?"
-        args.append(since)
+        q += " AND period >= ?"; args.append(since)
     if until:
-        q += " AND period <= ?"
-        args.append(until)
-    q += " ORDER BY period, geography, item LIMIT ?"
-    args.append(limit)
+        q += " AND period <= ?"; args.append(until)
+    q += " ORDER BY period, geography, item LIMIT ?"; args.append(limit)
     con = _con()
     rows = [dict(r) for r in con.execute(q, args)]
     con.close()
