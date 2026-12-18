@@ -1,6 +1,6 @@
 """Parse NBS price-watch Excel tables into tidy observations.
 
-Two workbook families are handled:
+Three workbook families are handled:
 
 1. 'Selected Food Price Watch' (NBS microdata study 162)
    The workbook has two sheets:
@@ -13,11 +13,17 @@ Two workbook families are handled:
    One sheet: a state table with three month columns (e.g. May-25, Apr-26,
    May-26), a zone-average table on the right, and an 'AVERAGE' (national) row
    below the states.
+
+3. 'Consumer Price Index' (NBS microdata study NGA-NBS-CPI, base 2024 = 100)
+   The workbook's first sheet ('Table1') is the national composite table: four
+   side-by-side blocks (All Items, All Items less Farm Produce, Food, Core) of
+   five columns each (monthly index, 12-month average index, month-on change %,
+   year-on change %, 12-month average change %), one row per month.
 """
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import openpyxl
 
@@ -26,6 +32,18 @@ from .models import Observation
 FOOD_SOURCE = "NBS Selected Food Price Watch"
 PETROL_SOURCE = "NBS Premium Motor Spirit (Petrol) Price Watch"
 PETROL_ITEM = "Premium Motor Spirit (petrol), per litre"
+
+CPI_SOURCE = "NBS Consumer Price Index (CPI)"
+CPI_LEVEL = "national_cpi"
+CPI_BASE = "2024=100"
+CPI_ITEMS = {
+    "headline": "CPI headline (all items, 2024=100)",
+    "less_farm": "CPI all items less farm produce (2024=100)",
+    "food": "CPI food (2024=100)",
+    "core": "CPI core (all items less farm produce and energy, 2024=100)",
+}
+# columns of each 5-column block of the Table 1 sheet, in sheet order
+CPI_MEASURES = ("index", "index_12m_avg", "mom", "yoy", "yoy_12m_avg")
 
 MONTHS = {m: i for i, m in enumerate(
     ["january", "february", "march", "april", "may", "june", "july",
@@ -226,4 +244,174 @@ def parse_petrol_workbook(path: str) -> list[Observation]:
             out.append(Observation(latest_period, "zone_petrol", zname.upper(),
                                    PETROL_ITEM, "avg", float(price)))
 
+    return out
+
+
+# --- Consumer Price Index -------------------------------------------------
+
+EXCEL_EPOCH = date(1899, 12, 30)
+
+
+def _month_index(period: str) -> int:
+    """Months since year 0, so two YYYY-MM periods can be subtracted."""
+    y, m = period.split("-")
+    return int(y) * 12 + int(m)
+
+
+def _cpi_month(cell):
+    """Return (month, year) for a month cell of the CPI Table 1 sheet.
+
+    Month cells come in three shapes across the NBS workbooks: a month name
+    ('Jan', 'June'), a date (Excel date cell in .xlsx, serial number in .xls),
+    or a date string ('2025-02-02'). The year may be None when only a month
+    name is given; the caller then uses the year column.
+    """
+    if isinstance(cell, datetime):
+        return cell.month, cell.year
+    if isinstance(cell, date):
+        return cell.month, cell.year
+    if isinstance(cell, bool):
+        return None, None
+    if isinstance(cell, (int, float)) and 30000 < float(cell) < 80000:
+        d = EXCEL_EPOCH + timedelta(days=int(float(cell)))
+        return d.month, d.year
+    if isinstance(cell, str):
+        s = cell.strip()
+        m = re.match(r"^(\d{4})-(\d{2})", s)
+        if m:
+            return int(m.group(2)), int(m.group(1))
+        w = s.lower()
+        if w in MONTHS or w[:3] in MONTHS_SHORT:
+            return _month_num(w), None
+    return None, None
+
+
+def _cpi_table1_rows(path: str) -> list[list]:
+    """Rows of the base-2024 'Table1' sheet of an NBS CPI workbook.
+
+    .xlsx files are read with openpyxl. The March 2026 workbook NBS published
+    is a legacy .xls; xlrd reads it and is imported only when needed.
+    """
+    p = str(path)
+    if p.lower().endswith(".xls"):
+        import xlrd
+
+        book = xlrd.open_workbook(p)
+        sheets = book.sheet_names()
+        name = next((n for n in sheets if n.strip().lower() == "table1"), sheets[0])
+        ws = book.sheet_by_name(name)
+        return [[ws.cell_value(i, j) for j in range(ws.ncols)] for i in range(ws.nrows)]
+
+    wb = openpyxl.load_workbook(p, data_only=True, read_only=True)
+    try:
+        name = next((n for n in wb.sheetnames if n.strip().lower() == "table1"),
+                    wb.sheetnames[0])
+        ws = wb[name]
+        return [list(r) for r in ws.iter_rows(values_only=True)]
+    finally:
+        wb.close()
+
+
+def parse_cpi_workbook(path: str) -> list[Observation]:
+    """Parse the national composite CPI table (Table 1) of an NBS CPI workbook.
+
+    Table 1 holds four side-by-side blocks of five columns: All Items
+    (headline), All Items less Farm Produce, Food, and All Items less Farm
+    Produce and Energy (core). Each block carries the monthly index
+    (2024 = 100), the 12-month average index, month-on-month change (%),
+    year-on-year change (%) and the 12-month average change (%).
+
+    Observations written: level 'national_cpi', geography 'NIGERIA', item per
+    block (CPI_ITEMS), measure per column (CPI_MEASURES).
+
+    Some vintages begin mid-series (2023-01, 2024-01 or 2025-01) and publish
+    partial-window figures in their 12-month average columns for the first
+    months (the November 2026 workbook shows 2023-01's '12-Month Average' equal
+    to its monthly index). Those partial values are skipped: the 12-month
+    average index is kept only once the sheet holds 12 months up to that
+    period, and the 12-month average change only once it holds 24. Vintages
+    that carry the full history (September 2026 starts 1995-01) supply the
+    full-window cells for those months.
+    """
+    rows = _cpi_table1_rows(path)
+    out: list[Observation] = []
+
+    def text(v) -> str:
+        return " ".join(str(v).split()).lower() if v is not None else ""
+
+    sub = None
+    for i, row in enumerate(rows):
+        cells = [text(c) for c in row]
+        if "monthly" in cells and any(c.startswith("year-on change") for c in cells):
+            sub = i
+            break
+    if sub is None:
+        raise ValueError(f"no CPI Table 1 header row found in {path}")
+
+    starts = [c for c, v in enumerate(rows[sub]) if text(v) == "monthly"]
+    title_row = None
+    for j in range(sub - 1, -1, -1):
+        if any("all items" in text(c) for c in rows[j]):
+            title_row = j
+            break
+    if title_row is None:
+        raise ValueError(f"no CPI series titles found in {path}")
+
+    blocks: list[tuple[int, str]] = []
+    for s in starts:
+        title = text(rows[title_row][s]) if s < len(rows[title_row]) else ""
+        if "all items index" in title:
+            key = "headline"
+        elif "energy" in title or "core" in title:
+            key = "core"
+        elif title.startswith("food"):
+            key = "food"
+        elif "farm produce" in title:
+            key = "less_farm"
+        else:
+            continue
+        blocks.append((s, key))
+    if not blocks:
+        raise ValueError(f"no CPI series blocks recognised in {path}")
+
+    records: dict[str, dict[str, list]] = {}
+    year = None
+    for row in rows[sub + 1:]:
+        first = row[0] if row else None
+        if first is not None and str(first).strip():
+            try:
+                year = int(float(first))
+            except (TypeError, ValueError):
+                pass
+        month, dated_year = _cpi_month(row[1] if len(row) > 1 else None)
+        if month is None:
+            continue
+        if dated_year:
+            year = dated_year
+        if not year:
+            continue
+        period = f"{year:04d}-{month:02d}"
+        records[period] = {
+            key: [_num(row[s + k]) if s + k < len(row) else None for k in range(5)]
+            for s, key in blocks
+        }
+
+    if not records:
+        return out
+    periods = sorted(records)
+    first_mi = _month_index(periods[0])
+
+    for period in periods:
+        span = _month_index(period) - first_mi + 1
+        for key, vals in records[period].items():
+            item = CPI_ITEMS[key]
+            for k, measure in enumerate(CPI_MEASURES):
+                if k == 1 and span < 12:
+                    continue
+                if k == 4 and span < 24:
+                    continue
+                val = vals[k] if k < len(vals) else None
+                if val is None or isinstance(val, bool):
+                    continue
+                out.append(Observation(period, CPI_LEVEL, "NIGERIA", item, measure, float(val)))
     return out
