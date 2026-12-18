@@ -10,6 +10,7 @@ Sources loaded:
 
 - **Selected Food Price Watch** (NBS microdata study 162, NGA-NBS-FOODPW): monthly food prices.
 - **Premium Motor Spirit (Petrol) Price Watch** (NBS microdata study 157, NGA-NBS-PMS): monthly petrol price per litre.
+- **Consumer Price Index** (NBS microdata study NGA-NBS-CPI): monthly national CPI, base 2024 = 100 - headline, food, core and all items less farm produce, with index, month-on-month, year-on-year and 12-month average figures.
 
 The NBS workbooks come from the microdata catalogue at microdata.nigerianstat.gov.ng: download
 the monthly ZIP and use the `.xlsx` inside.
@@ -65,7 +66,55 @@ with item label `Premium Motor Spirit (petrol), per litre`:
 | `state_petrol` | 111 | 37 states × 3 periods |
 | `zone_petrol` | 6 | 2026-05 |
 
-Store total: **5,055 observations** (4,935 food + 120 petrol).
+### Consumer Price Index (CPI)
+
+Monthly national composite CPI (base **2024 = 100**) from the NBS Consumer Price Index release on
+the microdata catalogue (reference NGA-NBS-CPI, https://microdata.nigerianstat.gov.ng). Each monthly
+publication is a ZIP holding the PDF report and a tables workbook; the first sheet, `Table1`, is the
+national composite table with four side-by-side series:
+
+| item | NBS table column |
+|---|---|
+| `CPI headline (all items, 2024=100)` | All Items Index |
+| `CPI food (2024=100)` | Food Index |
+| `CPI core (all items less farm produce and energy, 2024=100)` | All Items less Farm Produce and Energy (CORE) |
+| `CPI all items less farm produce (2024=100)` | All Items less Farm Produce |
+
+Each series carries the five measures NBS publishes, at level `national_cpi`, geography `NIGERIA`:
+
+| measure | meaning |
+|---|---|
+| `index` | monthly index, 2024 = 100 |
+| `index_12m_avg` | 12-month average of the monthly index |
+| `mom` | month-on-month change, % |
+| `yoy` | year-on-year change, % |
+| `yoy_12m_avg` | 12-month average change, % |
+
+Loaded: **7,462 observations** from 17 monthly workbooks, July 2025 to November 2026:
+
+| measure | rows | periods | span |
+|---|---:|---:|---|
+| `index` | 1,532 | 383 | 1995-01..2026-11 |
+| `index_12m_avg` | 1,488 | 372 | 1995-12..2026-11 |
+| `mom` | 1,518 | 382 | 1995-02..2026-11 |
+| `yoy` | 1,484 | 371 | 1996-01..2026-11 |
+| `yoy_12m_avg` | 1,440 | 360 | 1996-12..2026-11 |
+
+Every workbook's `Table1` repeats the history it carries, so older months come only from the
+vintages that printed them:
+
+| workbooks | `Table1` starts |
+|---|---|
+| July-November 2025 (5) | 2025-01 |
+| December 2025-April 2026 (5, including the March 2026 `.xls`) | 2024-01 |
+| May-August 2026 and October-November 2026 (6) | 2023-01 |
+| September 2026 (1) | 1995-01, the full re-referenced history |
+
+So 2024-06 to 2026-11 is covered by every vintage from December 2025 on, 2023-01 to 2026-11 by the
+2023-starting vintages, and 1995-01 to 2022-12 by the September 2026 workbook alone. There are no
+gaps: 383 consecutive months.
+
+Store total: **12,517 observations** (4,935 food + 120 petrol + 7,462 CPI).
 
 ## Quick start
 
@@ -86,11 +135,30 @@ python scripts/load_food_prices.py \
   path/to/selected_food_table_Apr26.xlsx \
   path/to/selected_food_table_May26.xlsx
 python scripts/load_petrol_prices.py path/to/Fuel_MAY_2026.xlsx
+# CPI workbooks from the microdata catalogue, oldest first as well
+python scripts/load_cpi.py \
+  path/to/cpi_1New_JuLY25.xlsx \
+  path/to/CPI_August25.xlsx \
+  path/to/cpi_1New_September25.xlsx \
+  path/to/cpi_1New_October25.xlsx \
+  path/to/cpi_1New_November25.xlsx \
+  path/to/cpi_1New_December2025.xlsx \
+  path/to/cpi_January2026.xlsx \
+  path/to/cpi_1New_February2026.xlsx \
+  path/to/cpi_1New_March2026.xls \
+  path/to/cpi_1New_April2026.xlsx \
+  path/to/cpi_1New_May2026.xlsx \
+  path/to/cpi_1New_June2026.xlsx \
+  path/to/cpi_1New_July2026.xlsx \
+  path/to/cpi_1New_August2026_.xlsx \
+  path/to/cpi_1New_September2026.xlsx \
+  path/to/cpi_1New_October2026.xlsx \
+  path/to/cpi_1New_November2026.xlsx
 uvicorn naijastat.api:app --reload
 # open http://127.0.0.1:8000/docs
 ```
 
-`data/*.db` is gitignored, so rebuild the store from the NBS workbooks with the two loader scripts.
+`data/*.db` is gitignored, so rebuild the store from the NBS workbooks with the loader scripts.
 
 ## Endpoints
 
@@ -99,8 +167,9 @@ uvicorn naijastat.api:app --reload
 | `GET /health` | liveness |
 | `GET /sources` | sources, levels and coverage in the store |
 | `GET /items` | item names in the store |
-| `GET /prices?item=Tomatoes, fresh&geography=Lagos&level=state_extreme` | filtered rows (`source` and `measure` filters also supported) |
-| `GET /series/{item}?geography=NIGERIA` | one time series |
+| `GET /prices?item=Tomatoes, fresh&geography=Lagos&level=state_extreme` | filtered rows (`source` and `measure` filters also supported; CPI rows are `level=national_cpi` with measures `index`, `index_12m_avg`, `mom`, `yoy`, `yoy_12m_avg`) |
+| `GET /series/{item}?geography=NIGERIA` | one time series (`measure=avg` by default; pass `measure=yoy` or another CPI measure for CPI items) |
+| `GET /cpi?series=headline&since=2024-06` | national CPI: headline, food, core and less-farm series (`series` optional, any of `headline`, `food`, `core`, `less_farm`), plus the latest period's index, yoy and mom |
 | `GET /movers?limit=10` | biggest month-on-month risers and fallers (food, national) |
 
 Example:
@@ -122,6 +191,21 @@ GET /series/Premium Motor Spirit (petrol), per litre?geography=NIGERIA
   {"period":"2026-04","price":1532.93},
   {"period":"2026-05","price":1596.25}]}
 ```
+
+CPI example: `GET /cpi?series=headline&since=2026-08`:
+
+```
+{"source":"NBS Consumer Price Index (CPI)","base":"2024=100","latest_period":"2026-11",
+ "latest":{"headline":{"index":148.628321,"yoy":13.920978096419105,"mom":1.0972443292515095}},
+ "series":{"headline":[
+   {"period":"2026-08","index":146.3,"index_12m_avg":135.3741335,"mom":0.7100603072217098,"yoy":15.390843298840437,"yoy_12m_avg":16.296011186937136},
+   {"period":"2026-09","index":146.382021,"index_12m_avg":136.93096858333334,"mom":0.056063568010927156,"yoy":14.629617071260782,"yoy_12m_avg":15.797563404198755},
+   {"period":"2026-10","index":147.015205,"index_12m_avg":138.44140233333331,"mom":0.43255585329021073,"yoy":14.062537822949821,"yoy_12m_avg":15.403619044273967},
+   {"period":"2026-11","index":148.628321,"index_12m_avg":139.9549160833333,"mom":1.0972443292515095,"yoy":13.920978096419105,"yoy_12m_avg":15.12437369574431}]}}
+```
+
+November 2026 headline inflation is 13.92% year on year (17.94% food, 11.49% core), 1.10% on the
+month, on an all-items index of 148.6; these match the NBS release and press reports of 15 December 2026.
 
 ## Data notes and quirks
 
@@ -152,14 +236,49 @@ GET /series/Premium Motor Spirit (petrol), per litre?geography=NIGERIA
   mean of the 37 state rows exactly (0.00 naira difference) for all three months, each zone average
   equals the mean of its member states, and recomputed MoM (+4.13%) and YoY (+55.31%) match the sheet.
 
+- **CPI workbook layout**: sheet `Table1` is the base-2024 national table; the other sheets are legacy
+  or sub-national tables (urban, rural, state-level by COICOP division) and are not loaded. `Table1`
+  is four 5-column blocks (All Items, All Items less Farm Produce, Food, All Items less Farm Produce
+  and Energy) under a header row of `Monthly`, `12-Month Average`, `Month-on change (%)`,
+  `Year-on change (%)`, `12-Month average change (%)`. Each workbook starts its block at the earliest
+  month it printed (see the table above); the September 2026 workbook carries the re-referenced series
+  back to 1995-01.
+- **CPI month cells**: across vintages they are month names (`Jan`, `June`), date cells
+  (`2026-01-09`) or `.xls` serial numbers. The January and February 2026 workbooks leave the year
+  column blank on their 2026 rows, so the year comes from the date cell when there is one. The March
+  2026 workbook is a legacy `.xls` (read with `xlrd`).
+- **CPI revisions**: the July-November 2025 workbooks carry different 2025 figures that the December
+  2025 workbook and every later vintage replace:
+  - January 2025 headline month-on-month: +10.68% in July-November 2025 workbooks, -2.83% from
+    December 2025; year-on-year 24.48% -> 27.61%.
+  - Every 2025 year-on-year rate for headline, food, core and less-farm was revised upward from the
+    December 2025 workbook on (e.g. November 2025 headline 14.45% -> 17.33%, food 11.08% -> 14.21%).
+  - January 2025 core index 110.87 -> 110.90; February 2025 core month-on-month 2.52% -> 2.49%.
+  Every workbook from December 2025 to November 2026 agrees on each 2024 and 2025 `index`, `mom` and
+  `yoy` figure. Loading oldest first keeps the revised values.
+- **CPI 12-month average windows**: some vintages start mid-series and publish partial-window figures
+  in the 12-month average columns for their first months (November 2026 shows 2023-01's
+  `12-Month Average` equal to its monthly index, 66.77, and 2024-01's 12-month average change as
+  14.89%). The parser skips those: `index_12m_avg` is written only once a workbook holds 12 months
+  up to the period, `yoy_12m_avg` only once it holds 24. The September 2026 workbook, with the full
+  history, supplies the full-window cells: 2023-01 12-month average index 61.20 and 2024-01 12-month
+  average change 25.35%. The 2023 year-on-year rates also come only from that workbook (the
+  2023-starting vintages have no 2022 to compare with).
+- **CPI checks**: every loaded `mom` and `yoy` reproduces from the stored `index` series
+  (month-on-month vs the previous month's index, year-on-year vs the index 12 months earlier) to
+  within 0.05 points across all 383 months; every `index_12m_avg` equals the mean of the 12 monthly
+  indices to the month, and every `yoy_12m_avg` equals the change between the 12-month averages to
+  the month.
+
 ## Layout
 
-- `naijastat/parse.py` - parses the NBS food workbook and the NBS petrol workbook
+- `naijastat/parse.py` - parses the NBS food workbook, the NBS petrol workbook and the NBS CPI workbook
 - `naijastat/db.py` - SQLite schema and upsert
 - `naijastat/api.py` - FastAPI app
 - `scripts/load_food_prices.py` - food loader (accepts several monthly workbooks, prints counts per period/level)
 - `scripts/load_petrol_prices.py` - petrol loader
-- `tests/` - tests on small synthetic workbooks matching both NBS layouts
+- `scripts/load_cpi.py` - CPI loader (several monthly workbooks or .xls, oldest first)
+- `tests/` - tests on small synthetic workbooks matching the NBS layouts
 
 ## Roadmap
 
@@ -167,5 +286,6 @@ GET /series/Premium Motor Spirit (petrol), per litre?geography=NIGERIA
 - [x] older months, back-filled (Dec 2025 to May 2026 from the same NBS page)
 - [x] back-fill June–October 2025 food months (plus the November 2025 report-month zone and state tables)
 - [x] Premium Motor Spirit (petrol) price watch (May 2026, state/zone/national)
-- [ ] CPI
+- [x] Consumer Price Index (July 2025-November 2026 workbooks; national headline, food, core, less farm; 1995-01 to 2026-11)
+- [ ] CPI sub-national tables (urban, rural, state-level) already present in the same workbooks
 - [ ] public deployment + docs page
