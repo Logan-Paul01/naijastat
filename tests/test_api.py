@@ -8,7 +8,8 @@ from openpyxl import Workbook
 
 from naijastat import api
 from naijastat.db import connect, upsert
-from naijastat.parse import PETROL_ITEM, PETROL_SOURCE, parse_petrol_workbook, parse_workbook
+from naijastat.parse import (CPI_ITEMS, CPI_LEVEL, CPI_SOURCE, PETROL_ITEM, PETROL_SOURCE,
+                             parse_cpi_workbook, parse_petrol_workbook, parse_workbook)
 
 
 def make_workbook(path):
@@ -59,13 +60,46 @@ def make_petrol_workbook(path):
     wb.save(path)
 
 
+def make_cpi_workbook(path):
+    """CPI Table 1 layout: four 5-column blocks, fourteen months from 2025-01."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Table1"
+    ws.append(["Table 1 Composite Consumer Price Index (Base: 2024 = 100)"])
+    ws.append([None, None, "All Items Index", None, None, None, None,
+               "All Items less Farm Produce", None, None, None, None,
+               "Food ", None, None, None, None,
+               "All Items less Farm Produce and Energy\n(CORE)", None, None, None, None])
+    ws.append([None, None] + ["Monthly", "12-Month Average", "Month-on change (%)",
+                              "Year-on change (%)", "12-Month average change (%)"] * 4)
+    ws.append([None, "Weights", 100, None, None, None, None, 73.41, None, None, None, None,
+               27.98, None, None, None, None, 66.99, None, None, None, None])
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    rows = [(2025, m, i) for i, m in enumerate(months)] + [(2026, "Jan", 12), (2026, "Feb", 13)]
+    for n, (year, month, i) in enumerate(rows):
+        if n == 0:
+            month_cell = datetime(2025, 1, 1)
+        elif (year, month) == (2026, "Jan"):
+            month_cell = datetime(2026, 1, 9)   # workbook leaves the year column blank
+        else:
+            month_cell = month
+        vals = []
+        for k, base in enumerate((100.0, 90.0, 80.0, 70.0)):
+            vals += [round(base + i, 2), round(base + i - 0.5, 2), 1.1, 2.2, 3.3]
+        ws.append([year if (month == "Jan" or n == 0) else None, month_cell] + vals)
+    wb.save(path)
+
+
 @pytest.fixture()
 def client(tmp_path):
     xlsx = tmp_path / "fixture.xlsx"
     make_workbook(xlsx)
+    cpi = tmp_path / "cpi.xlsx"
+    make_cpi_workbook(cpi)
     db = tmp_path / "test.db"
     con = connect(db)
     upsert(con, parse_workbook(str(xlsx)))
+    upsert(con, parse_cpi_workbook(str(cpi)), source=CPI_SOURCE)
     con.close()
     api.DB_PATH = db
     return TestClient(api.app)
@@ -103,6 +137,29 @@ def test_petrol_parse(tmp_path):
     assert ("2026-05", 1583.33) in nat
 
 
+def test_cpi_parse(tmp_path):
+    xlsx = tmp_path / "cpi.xlsx"
+    make_cpi_workbook(xlsx)
+    obs = parse_cpi_workbook(str(xlsx))
+    assert {o.level for o in obs} == {CPI_LEVEL}
+    assert {o.item for o in obs} == set(CPI_ITEMS.values())
+    periods = sorted({o.period for o in obs})
+    assert periods[0] == "2025-01" and periods[-1] == "2026-02" and len(periods) == 14
+    # every month: 4 series x (index, mom, yoy)
+    assert sum(1 for o in obs if o.measure == "index") == 14 * 4
+    assert sum(1 for o in obs if o.measure == "mom") == 14 * 4
+    assert sum(1 for o in obs if o.measure == "yoy") == 14 * 4
+    # partial 12-month windows (the workbook holds only 14 months) are skipped
+    avg12 = {(o.period, o.measure) for o in obs if o.measure == "index_12m_avg"}
+    assert avg12 == {(p, "index_12m_avg") for p in ("2025-12", "2026-01", "2026-02")}
+    assert not any(o.measure == "yoy_12m_avg" for o in obs)
+    head = {(o.period, o.measure): o.price for o in obs
+            if o.item == CPI_ITEMS["headline"]}
+    assert head[("2025-01", "index")] == 100.0
+    assert head[("2026-02", "index")] == 113.0      # year taken from the month cell
+    assert head[("2026-02", "yoy")] == 2.2
+
+
 def test_health(client):
     assert client.get("/health").json() == {"status": "ok"}
 
@@ -127,3 +184,32 @@ def test_movers(client):
 
 def test_unknown_series(client):
     assert client.get("/series/nothing").status_code == 404
+
+
+def test_cpi_endpoint(client):
+    body = client.get("/cpi").json()
+    assert body["base"] == "2024=100"
+    assert body["latest_period"] == "2026-02"
+    assert body["latest"]["headline"]["index"] == 113.0
+    assert body["latest"]["food"]["yoy"] == 2.2
+    assert len(body["series"]["headline"]) == 14
+    last = body["series"]["core"][-1]
+    assert last["period"] == "2026-02" and last["index_12m_avg"] == round(70 + 13 - 0.5, 2)
+    assert "yoy_12m_avg" not in last
+
+    only = client.get("/cpi", params={"series": "food", "since": "2026-01"}).json()
+    assert list(only["series"]) == ["food"]
+    assert [p["period"] for p in only["series"]["food"]] == ["2026-01", "2026-02"]
+    assert client.get("/cpi", params={"series": "nope"}).status_code == 404
+
+
+def test_cpi_series_and_prices(client):
+    r = client.get("/series/" + CPI_ITEMS["headline"], params={"measure": "yoy"}).json()
+    assert r["measure"] == "yoy"
+    assert r["series"][0] == {"period": "2025-01", "price": 2.2}
+    p = client.get("/prices", params={"level": CPI_LEVEL, "measure": "index",
+                                      "item": CPI_ITEMS["food"], "since": "2026-02"}).json()
+    assert p["count"] == 1
+    assert p["data"][0]["price"] == 93.0
+    src = client.get("/sources").json()["sources"]
+    assert any(s["source"] == CPI_SOURCE and s["rows"] > 0 for s in src)
