@@ -18,24 +18,40 @@ the monthly ZIP and use the `.xlsx` inside.
 
 ### Selected Food Price Watch
 
-Monthly workbooks: **December 2025, January 2026, February 2026, March 2026, April 2026 and May 2026**
-(May 2026 was the first table loaded; the five older months were back-filled).
+Monthly workbooks: **June 2025 to May 2026**, twelve consecutive report months (May 2026 was the first
+table loaded; December 2025 to April 2026 were back-filled next, then June to November 2025).
 
 - 42 food items in every month
-- national average: three months per workbook (year-ago month, previous month, report month)
-- highest and lowest state per item for the report month
-- zone averages (six geopolitical zones) for the report month
+- national average: three months per workbook (year-ago month, previous month, report month), so the
+  national series runs **2024-06 to 2026-05** (24 months)
+- highest and lowest state per item for the report month: **2025-06 to 2026-05**
+- zone averages (six geopolitical zones) for the report month: **2025-06 to 2026-05**
 
-Loaded: **2,547 observations** from the six workbooks:
+Loaded: **4,935 observations** from the twelve workbooks:
 
 | level | rows | periods |
 |---|---:|---|
-| `national` | 531 | 13 periods: 2024-12, 2025-01..05, 2025-11..2026-05 |
-| `state_extreme` | 504 | 2025-12..2026-05 (42 items × 2 extremes × 6 months) |
-| `zone` | 1,512 | 2025-12..2026-05 (42 items × 6 zones × 6 months) |
+| `national` | 903 | 24 periods: 2024-06..2026-05 |
+| `state_extreme` | 1,008 | 2025-06..2026-05 (42 items x 2 extremes x 12 months) |
+| `zone` | 3,024 | 2025-06..2026-05 (42 items x 6 zones x 12 months) |
 
-The year-ago columns cover Dec 2024 and Jan–May 2025; June–October 2025 are not covered by these
-workbooks (the monthly files for those months exist on the NBS page and are the next back-fill step).
+Every workbook also carries the year-ago month on its national sheet, which is where 2024-06 to 2024-12
+come from (27 of the 42 items each; see quirks). `2025-11` is covered by both the November 2025 workbook
+and the December 2025 workbook's previous-month column.
+
+Where the back-filled months came from (NBS microdata catalogue, study 162,
+https://microdata.nigerianstat.gov.ng/index.php/catalog/162):
+
+| publication | ZIP | workbook inside |
+|---|---|---|
+| Selected Food Price Watch June 2025 | `Selected_Food_Report_June_2025.zip` | `selected_food_table_June-25.xlsx` |
+| Selected Food Price Watch July 2025 | `Selected_Food_Report_July_2025.zip` | `selected_food_table_July-25.xlsx` |
+| Selected Food Price Watch August-September 2025 | `SELECTED_FOOD_PRICES_AUG_SEPT_2025.zip` | `selected food table August-25.xlsx` and `selected food table september-25.xlsx` |
+| Selected Food Price Watch October 2025 | `Selected_Food_Report_Oct25.zip` | `selected food table October25.xlsx` |
+| Selected Food Price Watch November 2025 | `Selected_Food_Report_Nov_25.zip` | `selected food table Nov25.xlsx` |
+| December 2025 to May 2026 | each month's own ZIP | `selected food table Dec25.xlsx` ... `selected food table May 26.xlsx` |
+
+August and September 2025 ship in one ZIP as two separate workbooks; load August before September.
 
 ### Premium Motor Spirit (Petrol) Price Watch
 
@@ -49,7 +65,7 @@ with item label `Premium Motor Spirit (petrol), per litre`:
 | `state_petrol` | 111 | 37 states × 3 periods |
 | `zone_petrol` | 6 | 2026-05 |
 
-Store total: **2,667 observations**.
+Store total: **5,055 observations** (4,935 food + 120 petrol).
 
 ## Quick start
 
@@ -57,6 +73,12 @@ Store total: **2,667 observations**.
 pip install -r requirements.txt
 # load monthly workbooks oldest first so later publications win on revisions
 python scripts/load_food_prices.py \
+  path/to/selected_food_table_June-25.xlsx \
+  path/to/selected_food_table_July-25.xlsx \
+  path/to/selected_food_table_August-25.xlsx \
+  path/to/selected_food_table_september-25.xlsx \
+  path/to/selected_food_table_October25.xlsx \
+  path/to/selected_food_table_Nov25.xlsx \
   path/to/selected_food_table_Dec25.xlsx \
   path/to/selected_food_table_Jan26.xlsx \
   path/to/selected_food_table_Feb26.xlsx \
@@ -103,19 +125,26 @@ GET /series/Premium Motor Spirit (petrol), per litre?geography=NIGERIA
 
 ## Data notes and quirks
 
-- **Workbook layout is the same for all six food months**: first sheet named "Selected Food
-  <Month> <Year>" with `Item Label`, three `Average of <Month-YY>` columns, `MoM`, `YoY`,
-  `Highest`, `Lowest`; second sheet "Zone All item".
-- **Zone label alias**: the zone sheet calls one item `Smoked fish` while the main sheet calls it
-  `Smoked fish (Mackerel)`. The parser aligns the zone row to the main-sheet label so the item has
-  one canonical series (42 items per level).
-- **Missing year-ago values**: the December 2025 workbook has no December-2024 value for 15 of 42
-  items (27 national values for 2024-12), so 2024-12 has 27 rows rather than 42. No values are invented.
-- **Revisions**: the December 2025 workbook and January 2026 workbook overlap on December 2025.
-  Two egg averages differ slightly between the two publications: `Agric hen eggs,` (240.96 in the
-  Dec workbook, 240.69 in the Jan workbook) and `Agric hen eggs, (a Crate of 30 pieces)` (5927.11
-  vs 5926.84). All other overlapping national, zone and state-extreme figures match. Loading oldest
-  first stores the later (revised) publication.
+- **Workbook layout is the same for all twelve food months**: first sheet named "Selected Food
+  <Month> <Year>" (September is abbreviated "Sept") with `Item Label`, three `Average of <Month-YY>`
+  columns, `MoM`, `YoY`, `Highest`, `Lowest`; second sheet "Zone All item".
+- **Zone label alias**: in every workbook the zone sheet calls one item `Smoked fish` while the main
+  sheet calls it `Smoked fish (Mackerel)`. The parser aligns the zone row to the main-sheet label so
+  the item has one canonical series (42 items per level).
+- **Missing year-ago values**: each workbook from June 2025 to December 2025 has no year-ago value for
+  the same 15 of 42 items, so 2024-06 through 2024-12 have 27 national rows each rather than 42. The
+  January 2026 to May 2026 workbooks carry all 42 year-ago values. No values are invented.
+- **Revisions**: neighbouring publications overlap on one month (a workbook's previous-month column
+  repeats the last workbook's report month), and three national values differ between publications:
+  - `Agric hen eggs,`: 240.96 in the December 2025 workbook, 240.69 in the January 2026 workbook
+    (period 2025-12)
+  - `Agric hen eggs, (a Crate of 30 pieces)`: 5927.11 in the December 2025 workbook, 5926.84 in the
+    January 2026 workbook (period 2025-12)
+  - `Agric hen eggs, (a Crate of 30 pieces)`: 6294.29 in the July 2025 workbook, 6267.53 in the
+    August 2025 workbook (period 2025-07)
+  All other overlapping national, zone and state-extreme figures match across the twelve workbooks.
+  Loading oldest first stores the later (revised) publication: 6,267.53 for 2025-07 and 240.69 /
+  5,926.84 for 2025-12.
 - **Petrol workbook structure**: one sheet (`Fuel_MAY_2026.xlsx`), header row starting with `State`
   and three date-formatted month columns, 37 state rows (36 states + Abuja), an `AVERAGE` national
   row, then `Year on Year` / `Month on Month`; the zone table sits in columns F–G for the report
@@ -136,7 +165,7 @@ GET /series/Premium Motor Spirit (petrol), per litre?geography=NIGERIA
 
 - [x] Selected Food Price Watch (May 2026) parsed and served
 - [x] older months, back-filled (Dec 2025 to May 2026 from the same NBS page)
-- [ ] back-fill June–October 2025 food months
+- [x] back-fill June–October 2025 food months (plus the November 2025 report-month zone and state tables)
 - [x] Premium Motor Spirit (petrol) price watch (May 2026, state/zone/national)
 - [ ] CPI
 - [ ] public deployment + docs page
